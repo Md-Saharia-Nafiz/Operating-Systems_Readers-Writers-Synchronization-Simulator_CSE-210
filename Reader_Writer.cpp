@@ -266,3 +266,204 @@ void writer_exit()
     }
 }
 
+// ================= 6. Thread functions =================
+void record_wait(Stats &s, double w)
+{
+    s.total_wait += w;
+    s.max_wait = max(s.max_wait, w);
+}
+
+void reader(Stats &s)
+{
+    while (running) {
+        msleep(rand_between(s.rng, RTHINK_MIN, RTHINK_MAX));      // do other work
+        if (!running) break;
+
+        log_event('R', s.id, State::Waiting, "wants to read");
+        double t0 = now();
+        reader_enter();                                           // ENTRY section
+        double waited = now() - t0;
+        record_wait(s, waited);
+
+        if (!running) {                       // time ran out while waiting
+            s.gave_up = true;
+            log_event('R', s.id, State::Idle, fmt("time over, leaves (waited %.2fs)", waited));
+            reader_exit();
+            break;
+        }
+
+        // ---------- CRITICAL SECTION (reading) ----------
+        int inside = ++readers_in_cs;
+        atomic_max(max_concurrent_readers, inside);
+        if (writers_in_cs > 0) violations++;
+
+        int v = db.value;
+        log_event('R', s.id, State::Active, fmt("START reading value=%d (waited %.2fs)", v, waited));
+        msleep(rand_between(s.rng, READ_MIN, READ_MAX));          // reading takes time
+        int c = db.copy;
+        if (v != c) dirty_reads++;
+        s.ops++;
+        log_event('R', s.id, State::Idle, "END   reading");
+
+        --readers_in_cs;
+        // ---------- end of critical section ----------
+        reader_exit();                                            // EXIT section
+    }
+}
+
+void writer(Stats &s)
+{
+    while (running) {
+        msleep(rand_between(s.rng, WTHINK_MIN, WTHINK_MAX));      // prepare new data
+        if (!running) break;
+
+        log_event('W', s.id, State::Waiting, "wants to write");
+        double t0 = now();
+        writer_enter();                                           // ENTRY section
+        double waited = now() - t0;
+        record_wait(s, waited);
+
+        if (!running) {
+            s.gave_up = true;
+            log_event('W', s.id, State::Idle, fmt("time over, leaves (waited %.2fs)", waited));
+            writer_exit();
+            break;
+        }
+
+        // ---------- CRITICAL SECTION (writing) ----------
+        int w = ++writers_in_cs;
+        if (w > 1 || readers_in_cs > 0) violations++;
+
+        int ms = rand_between(s.rng, WRITE_MIN, WRITE_MAX);
+        int newv = db.value + 1;                  // read-modify-write in steps
+        log_event('W', s.id, State::Active, fmt("START writing value -> %d (waited %.2fs)", newv, waited));
+        msleep(ms / 2);
+        db.value = newv;                          // half of the record updated ...
+        msleep(ms - ms / 2);
+        db.copy = newv;                           // ... and now the other half
+        total_writes++;
+        s.ops++;
+        log_event('W', s.id, State::Idle, "END   writing");
+
+        --writers_in_cs;
+        // ---------- end of critical section ----------
+        writer_exit();                                            // EXIT section
+    }
+}
+
+// ================= 7. main =================
+void usage(const char *prog)
+{
+    printf("Usage: %s [-p reader|writer|fair|none] [-r readers] [-w writers]\n"
+           "          [-t seconds] [-s seed] [-q] [-n]\n"
+           "  -p  policy (default: reader)\n"
+           "        reader = readers-preference (writers may starve)\n"
+           "        writer = writers-preference (readers may starve)\n"
+           "        fair   = FIFO order, no starvation\n"
+           "        none   = no synchronization (shows the race condition)\n"
+           "  -r  number of reader threads, 1..20 (default 5)\n"
+           "  -w  number of writer threads, 1..10 (default 2)\n"
+           "  -t  run time in seconds (default 10)\n"
+           "  -s  random seed, for repeatable runs (default: time)\n"
+           "  -q  quiet: do not print the \"wants to ...\" lines\n"
+           "  -n  no colors\n", prog);
+}
+
+void print_stats(const char *title, char kind, const vector<Stats> &st)
+{
+    printf("%s%s%s\n", BOLD, title, RESET);
+    printf("  %-6s %8s %12s %12s  %s\n", "Thread", "Done", "Avg wait", "Max wait", "Note");
+    for (const Stats &s : st) {
+        long attempts = s.ops + (s.gave_up ? 1 : 0);
+        double avg = attempts ? s.total_wait / attempts : 0.0;
+        bool starved = s.ops == 0 || s.max_wait > run_seconds * 0.5;
+        printf("  %c%-5d %8ld %11.2fs %11.2fs  %s%s%s\n", kind, s.id, s.ops, avg, s.max_wait,
+               starved ? YELLOW : "", starved ? "<-- STARVATION (waited very long)" : "ok", RESET);
+    }
+}
+
+int main(int argc, char *argv[])
+{
+    base_seed = (unsigned)time(nullptr);
+    use_color = isatty(STDOUT_FILENO);
+
+    int opt;
+    while ((opt = getopt(argc, argv, "p:r:w:t:s:qnh")) != -1) {
+        switch (opt) {
+        case 'p':
+            if      (!strcmp(optarg, "reader")) policy = Policy::Reader;
+            else if (!strcmp(optarg, "writer")) policy = Policy::Writer;
+            else if (!strcmp(optarg, "fair"))   policy = Policy::Fair;
+            else if (!strcmp(optarg, "none"))   policy = Policy::None;
+            else { usage(argv[0]); return 1; }
+            break;
+        case 'r': n_readers   = atoi(optarg); break;
+        case 'w': n_writers   = atoi(optarg); break;
+        case 't': run_seconds = atoi(optarg); break;
+        case 's': base_seed   = (unsigned)strtoul(optarg, nullptr, 10); break;
+        case 'q': quiet = true; break;
+        case 'n': use_color = false; break;
+        default:  usage(argv[0]); return opt == 'h' ? 0 : 1;
+        }
+    }
+    if (n_readers < 1 || n_readers > 20 || n_writers < 1 || n_writers > 10 || run_seconds < 1) {
+        usage(argv[0]);
+        return 1;
+    }
+    rstate.assign(n_readers, State::Idle);
+    wstate.assign(n_writers, State::Idle);
+
+    printf("%s=================== READERS-WRITERS PROBLEM ===================%s\n", BOLD, RESET);
+    printf("Policy  : %s%s%s\n", BOLD, policy_name(policy), RESET);
+    printf("Threads : %d readers, %d writers   Run time: %d s   Seed: %u\n",
+           n_readers, n_writers, run_seconds, base_seed);
+    printf("Rules   : many readers together | one writer alone | no reading while writing\n");
+    printf("===============================================================\n");
+    fflush(stdout);
+
+    t_start = Clock::now();
+
+    vector<Stats> rs(n_readers), ws(n_writers);
+    vector<thread> threads;
+    for (int i = 0; i < n_readers; i++) {
+        rs[i].id = i + 1;
+        rs[i].rng.seed(base_seed + 101u * (i + 1));
+        threads.emplace_back(reader, ref(rs[i]));     // create reader thread
+    }
+    for (int i = 0; i < n_writers; i++) {
+        ws[i].id = i + 1;
+        ws[i].rng.seed(base_seed + 977u * (i + 1));
+        threads.emplace_back(writer, ref(ws[i]));     // create writer thread
+    }
+
+    this_thread::sleep_for(chrono::seconds(run_seconds));
+    running = false;
+    {
+        lock_guard<mutex> lock(status_mutex);
+        cout << BOLD << "--------------- time over, waiting for threads to finish ---------------"
+             << RESET << endl;
+    }
+    for (thread &t : threads) t.join();               // wait for every thread
+
+    // ---------------- summary ----------------
+    printf("\n%s========================== SUMMARY ==========================%s\n", BOLD, RESET);
+    printf("Policy: %s\n\n", policy_name(policy));
+    print_stats("Readers", 'R', rs);
+    print_stats("Writers", 'W', ws);
+
+    bool ok_value = db.value == total_writes && db.value == db.copy;
+    printf("\n%sCorrectness checks%s\n", BOLD, RESET);
+    printf("  Max readers reading at the same time : %d %s\n", max_concurrent_readers.load(),
+           max_concurrent_readers > 1 ? "(concurrent reading works)" : "");
+    printf("  Mutual-exclusion violations          : %d\n", violations.load());
+    printf("  Dirty (half-written) reads           : %d\n", dirty_reads.load());
+    printf("  Final value / total writes           : %d / %d  %s\n", (int)db.value,
+           total_writes.load(), ok_value ? "(no lost update)" : "(LOST UPDATES!)");
+
+    if (violations == 0 && dirty_reads == 0 && ok_value)
+        printf("  %sRESULT: shared data stayed consistent.%s\n", GREEN, RESET);
+    else
+        printf("  %sRESULT: RACE CONDITION! shared data was corrupted.%s\n", RED, RESET);
+    return 0;
+}
+
