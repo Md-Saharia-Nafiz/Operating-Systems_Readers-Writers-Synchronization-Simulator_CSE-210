@@ -12,6 +12,7 @@ The project implements three synchronization strategies: **Readers-Preference, W
 
 The simulator provides real-time monitoring of active and waiting threads, reading and writing activities, and waiting times. It also generates performance statistics and correctness checks, helping users understand thread synchronization, mutual exclusion, starvation prevention, and concurrent execution. 
 
+
 ## 🔑 Key Concepts Used :
 
 1. Operating Systems: Understanding process and thread synchronization.
@@ -33,6 +34,8 @@ The simulator provides real-time monitoring of active and waiting threads, readi
 9. Starvation: Understanding how readers or writers can experience indefinite waiting.
 
 10. Fair FIFO Scheduling: Providing ordered access to prevent starvation.
+
+
 ## ✨ Features :
 
 **🔹 Multithreaded Execution**
@@ -144,6 +147,8 @@ Uses separate random number generators for individual threads.
 Includes automated synchronization correctness checks.
 
 Provides multiple demonstration commands for different scenarios.
+
+
 ## 🎯 Project Purpose :
 
 The main purpose of this project is to understand how operating systems manage concurrent access to shared resources.
@@ -161,6 +166,8 @@ The main purpose of this project is to understand how operating systems manage c
 6. To understand race conditions and the importance of mutual exclusion.
 
 7. To explore fair scheduling and verify synchronization correctness through practical simulation.
+
+
 ## 🧠 Concepts Practiced :
 
 (i) Concurrency: Understanding how multiple threads execute simultaneously.
@@ -176,6 +183,8 @@ The main purpose of this project is to understand how operating systems manage c
 (vi) Race Condition Analysis: Identifying data inconsistency caused by unsynchronized operations.
 
 (vii) Performance Monitoring: Measuring thread execution, operation counts, and waiting times.
+
+
 ## ▶️ How to Run : 
 
 1. Install GCC (10 or later) and GNU Make on your system.
@@ -201,11 +210,15 @@ The main purpose of this project is to understand how operating systems manage c
 11. Run make fair to test fair FIFO scheduling.
 
 12. Run make race to observe race conditions without synchronization.
+
+
 ## 🖼️ Output Short Video :
 
 A short video demonstrating the Readers-Writers Synchronization Simulator, including concurrent execution, synchronization policies, starvation scenarios, and race condition detection.
 
-Video Link : https://drive.google.com/file/d/1xk7aRoTfhAStmv46cChBzEwBFUMGn4ZJ/view?usp=sharing  
+https://github.com/user-attachments/assets/4321c14e-5443-446f-a52a-337b1213a516
+
+
 ## 📚 What I Learned from This Project :
 
 Through this project, I gained practical knowledge of important Operating Systems concepts and their real-world applications.
@@ -229,6 +242,8 @@ Through this project, I gained practical knowledge of important Operating System
 -> Practiced monitoring concurrent thread execution.
 
 -> Improved my understanding of C++20 and Makefile-based project compilation.
+
+
 ## 👨‍💻 Developed By
 
 Project: Readers-Writers Synchronization Simulator
